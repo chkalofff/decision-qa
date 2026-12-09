@@ -476,7 +476,7 @@ def test_models_list_shape():
     assert jev["api"] == "systemone"
     assert jev["base_url"] == "https://api.typesafe.ai"
     assert jev["api_model"] == "jev-latest"
-    assert jev["vision"] is False
+    assert jev["vision"] is True
     assert jev["peak_gb"] is None and jev["download_gb"] is None  # у remote не отдаём
     assert jev["has_credentials"] is False  # фикстура изолирует credentials.json
     assert jev["status"] == "running"  # открытый probe 200 не требует ключ
@@ -600,20 +600,28 @@ def test_credentials_endpoints(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- remote: decide
 
-def test_remote_decide_ok_sends_auth_and_model():
-    """jev-latest: запрос уходит на typesafe с Bearer-ключом и api_model в payload."""
+def test_remote_decide_ok_sends_auth_and_image_assets():
+    """jev-latest: /api/decide отправляет Bearer и изображение в TypeSafe-формате."""
     from backend import credentials as creds
 
     creds.save(JEV, "sk-jev-test")
     FakeAsyncClient.post_responses = {"typesafe": FakeResponse(200, SYSTEMONE_FAKE)}
-    r = client.post("/api/decide", json=good_body(models=[JEV]))
+    body = good_body(models=[JEV])
+    body["images"] = [IMG_PNG]
+    r = client.post("/api/decide", json=body)
     assert r.status_code == 200
     res = r.json()["results"][JEV]
     assert res["ok"] is True, res
     call = FakeAsyncClient.calls[-1]
     assert call["url"] == "https://api.typesafe.ai/v1/systemone"
-    assert call["headers"] == {"Authorization": "Bearer sk-jev-test"}
+    assert call["headers"] == {
+        "Authorization": "Bearer sk-jev-test",
+        "TypeSafe-Danger-Zone-Images": "true",
+    }
     assert call["json"]["model"] == "jev-latest"
+    ref = call["json"]["state"]["images"][0]
+    assert call["json"]["assets"][ref]["data_base64"] == IMG_PNG.split(",", 1)[1]
+    assert "images" not in call["json"]
     assert res["metrics"]["mode"] == "systemone"
 
 

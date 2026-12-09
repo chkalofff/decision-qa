@@ -110,7 +110,8 @@ async def test_legacy_decide_service_and_app_adapter_are_equivalent(monkeypatch)
 async def test_protocol_matrix_and_single_job_preflight(monkeypatch):
     items = registry(
         entry("native"), entry("clef", api="systemone", type="clef"),
-        entry("jev", api="systemone", type="remote", base_url="https://jev.example"),
+        entry("typesafe", api="systemone", type="remote",
+              base_url="https://api.typesafe.ai", api_model="jev-latest"),
         entry("laya", api="systemone", type="llamacpp"),
         entry("chat", api="openrouter", type="remote", api_model="chat-model"),
     )
@@ -129,9 +130,14 @@ async def test_protocol_matrix_and_single_job_preflight(monkeypatch):
         calls.append(("chat", model.key, check_status))
         return ok()
 
+    async def typesafe_remote(model, req, *, check_status=True):
+        calls.append(("typesafe", model.key, check_status))
+        return ok()
+
     monkeypatch.setattr(run_engine.decide_service, "decide_one", native)
     monkeypatch.setattr(run_engine.clef, "run", systemone)
     monkeypatch.setattr(run_engine.remote_llm, "run_decide", chat)
+    monkeypatch.setattr(run_engine.typesafe, "run", typesafe_remote)
     engine = RunEngine(config(list(items)), registry=items)
     first = await engine.run_material({"input": "one", "name": "a.txt", "path": "client/a.txt"})
     second = await engine.run_material({"input": "two"})

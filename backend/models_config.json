@@ -107,7 +107,7 @@
     "api": "systemone",
     "base_url": "https://api.typesafe.ai",
     "api_model": "jev-latest",
-    "vision": false
+    "vision": true
   },
   {
     "key": "jev-preview",
@@ -121,7 +121,7 @@
     "api": "systemone",
     "base_url": "https://api.typesafe.ai",
     "api_model": "jev-preview",
-    "vision": false
+    "vision": true
   },
   {
     "key": "remote-qwen3-8-27b-openrouter",

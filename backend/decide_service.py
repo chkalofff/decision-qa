@@ -11,6 +11,7 @@ from backend import clef
 from backend import fast_batch
 from backend import model_manager as mm
 from backend import remote_llm
+from backend import typesafe
 from backend.schemas import DecideRequest, build_sglang_payload
 
 
@@ -80,6 +81,8 @@ async def run_decide(req: DecideRequest):
     def task(entry: mm.ModelEntry):
         # SystemOne делает один проход на все вопросы; run mode и температура
         # на этот протокол не влияют.
+        if mm.is_typesafe_jev(entry):
+            return typesafe.run(entry, req)
         if entry.api == "systemone" and not remote_llm.is_chat_entry(entry):
             return clef.run(entry, req)
         if remote_llm.is_chat_entry(entry):

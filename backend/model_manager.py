@@ -104,6 +104,15 @@ def default_roles(type_: str) -> list[str]:
     return list(DEFAULT_ROLES.get(type_, ["decision"]))
 
 
+def is_typesafe_jev(entry) -> bool:
+    return (
+        entry.type == "remote"
+        and entry.api == "systemone"
+        and (entry.base_url or "").rstrip("/") == "https://api.typesafe.ai"
+        and (entry.api_model or "").startswith("jev-")
+    )
+
+
 def validate_roles(roles) -> str | None:
     """Сообщение об ошибке или None: роли — непустой список из ALL_ROLES."""
     if not isinstance(roles, list) or not roles:
@@ -140,9 +149,9 @@ class ModelEntry:
         self.download_gb = download_gb
         self.api_model = api_model
         self.gguf_file = gguf_file
-        self.vision = vision
         self._api = api
         self.base_url = base_url
+        self.vision = bool(vision or is_typesafe_jev(self))
         # runtime
         self.proc: subprocess.Popen | None = None  # запущен нами
         self.started_at: float | None = None

@@ -15,6 +15,7 @@ from backend import decide_service
 from backend import fast_batch
 from backend import model_manager as mm
 from backend import remote_llm
+from backend import typesafe
 from backend.schemas import DecideRequest, Question, build_sglang_payload
 from dqa_common.aggregation import aggregate_mean_probability_v1
 from dqa_common.config_pack import canonical_bytes, normalize_pack
@@ -186,6 +187,8 @@ class RunEngine:
         req = await self._request(key, material, input_data, images, "decisions", prompt_version)
         if remote_llm.is_chat_entry(entry):
             return await remote_llm.run_decide(entry, req, check_status=False)
+        if mm.is_typesafe_jev(entry):
+            return await typesafe.run(entry, req, check_status=False)
         if entry.api == "systemone":
             return await clef.run(entry, req, check_status=False)
         if entry.api != "decisions":

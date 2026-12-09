@@ -42,6 +42,11 @@ Decision-QA — локальное веб-приложение с прозрач
   проба без ключа — `no_credentials`, с ключом — `unreachable`.
   `api="systemone"` — chat только с base_url
   `api.system1.cloud` (или без base_url), иначе это протокол `/v1/systemone`.
+  Официальный Jev (`api.typesafe.ai`, `api_model` начинается с `jev-`) идёт через
+  отдельный `typesafe.py`: vision включается автоматически даже для сохранённого
+  старого конфига, изображения преобразуются из общего `images` в `assets` со
+  ссылками в `state`, а запрос получает `TypeSafe-Danger-Zone-Images: true`.
+  Остальные SystemOne-модели используют `clef.py` без изменений.
 
 Backend поднимает/останавливает локальные серверы раннерами
 `server/run_server.sh` (SGLang), `server/run_clef.sh` (clef_mlx),
@@ -390,8 +395,9 @@ unknown/disabled/role/status выполняется один раз на engine;
 через `gather(return_exceptions=True)`.
 
 Матрица протоколов: native `api=decisions` — `/v1/decisions`, а fast — тот же
-entry через `/v1/chat/completions`; Clef/Laya/Jev `api=systemone` — один ordinary
-`/v1/systemone`; облачный remote chat — один `run_decide`. В `both` сначала
+entry через `/v1/chat/completions`; Clef/Laya и произвольные remote `api=systemone`
+идут через `clef.py`, официальный Jev — через `typesafe.py`, оба делают один
+ordinary `/v1/systemone`; облачный remote chat — один `run_decide`. В `both` сначала
 завершаются ordinary всех моделей, затем fast только native decisions entries;
 SystemOne/remote chat не дублируются. Успешный canonical run получает server
 `decision` и JS-shaped `trace`; при `decision.enabled:false` они остаются
@@ -566,6 +572,7 @@ graph TD
         RS[run_store.py — temporary spool / TTL]
         FB[fast_batch.py — быстрый режим]
         CLEF[clef.py — протокол SystemOne]
+        TS[typesafe.py — Jev assets / vision]
         RLLM[remote_llm.py — облачные chat API]
         SCH[schemas.py — pydantic]
         CRED[credentials.py]
@@ -620,11 +627,13 @@ graph TD
     DS --> MM
     DS --> FB
     DS --> CLEF
+    DS --> TS
     DS --> RLLM
     RE --> MM
     RE --> DS
     RE --> FB
     RE --> CLEF
+    RE --> TS
     RE --> RLLM
     RE --> D_AGG
     RE --> D_DEC
@@ -641,7 +650,7 @@ graph TD
     FB --> SG
     CLEF --> CF
     CLEF --> LC
-    CLEF --> RM
+    TS --> RM
     RLLM -->|"POST {base}/chat/completions"| CLOUD
     MM --> RLLM
 ```
@@ -678,9 +687,13 @@ sequenceDiagram
             FA->>MM: model_status (probe {base}/models, кэш 30 с)
             FA->>CLOUD: POST {base}/chat/completions (JSON-ответ answers)
             CLOUD-->>FA: answers (label_mass = None, metrics.mode = remote_chat)
-        else api = systemone (clef / laya / remote Jev)
+        else api = systemone (clef / laya / произвольный remote)
             FA->>MM: model_status (probe, кэш 30 с для remote)
             FA->>SO: POST /v1/systemone (+Bearer для remote)
+            SO-->>FA: answers (label_mass = None)
+        else официальный remote Jev (typesafe.py)
+            FA->>MM: model_status (probe, кэш 30 с)
+            FA->>SO: POST /v1/systemone (+Bearer; images → assets/state + Danger-Zone header)
             SO-->>FA: answers (label_mass = None)
         else mode = fast_batch (только SGLang)
             FA->>FB: POST /v1/chat/completions (+regex, logprobs)
@@ -850,7 +863,8 @@ graph TD
 | `schemas.py` | Pydantic-модели запроса и валидация (типы вопросов, лимиты изображений, mime data URL только png/jpeg/webp/gif — HEIC и пр. отклоняются с 422 и понятным текстом) | `DecideRequest`, `Question`, `build_sglang_payload` |
 | `model_manager.py` | Реестр моделей (поле `roles`: `decision` — прогоны, `chat` — ассистент; дефолт миграции по типу: sglang → обе, bonsai → `chat`, остальные → `decision`), запуск/остановка процессов раннерами, скачивание в HF-кэш, бюджет RAM, статусы, TTL-кэш пробы remote | `REGISTRY`, `model_status`, `start_model`, `stop_model`, `start_download`, `save_registry` |
 | `fast_batch.py` | Быстрый режим: все вопросы одним `/v1/chat/completions` с regex-ограничением, вероятности из top_logprobs, fallback без regex | `run`, `build_messages`, `build_regex`, `parse_content_answers`, `softmax_probabilities` |
-| `clef.py` | Протокол SystemOne (Clef/Laya/remote): сборка запроса `/v1/systemone`, маппинг ответа в формат answers | `run`, `build_systemone_request`, `question_payload`, `map_answers` |
+| `clef.py` | Протокол SystemOne (Clef/Laya и произвольные remote): сборка запроса `/v1/systemone`, маппинг ответа в формат answers | `run`, `build_systemone_request`, `question_payload`, `map_answers` |
+| `typesafe.py` | Официальный TypeSafe/JEV: текстовый SystemOne и vision-запросы `images → assets` со ссылками в `state`, заголовок `TypeSafe-Danger-Zone-Images`; принимает только PNG/JPEG | `run`, `build_request` |
 | `remote_llm.py` | Облачные chat API (`APIS`: openrouter/openai/clef cloud/systemone cloud/laya): `remote_chat` (OpenAI-совместимый `/chat/completions`, ключ из env `<API>_API_KEY` → `credentials.json`), decide одним chat-вызовом с JSON-ответом (`run_decide`, metrics.mode=`remote_chat`, label_mass=None), LLM-генерация вопросов (`generate_questions`) и правил решения (`generate_decision`; нормализация `parse_generated_decision` — id исходов o1.., проценты → 0..1, валидация `preset_store._check_decision`; локальный путь для sglang/bonsai — в `app.py`: проба `/v1/models` → chat completions с `enable_thinking`, парсинг общими `parse_generated_*`) | `remote_chat`, `is_chat_entry`, `chat_base_url`, `run_decide`, `generate_questions`, `build_generate_messages`, `parse_generated_questions`, `generate_decision`, `build_decision_generate_messages`, `parse_generated_decision` |
 | `credentials.py` | API-ключи remote-моделей в `credentials.json` (chmod 600, атомарная запись) | `get`, `has`, `save`, `delete` |
 | `settings.py` | `budget_fraction`: файл > env > дефолт, атомарный персист | `load_budget_fraction`, `save_budget_fraction` |
